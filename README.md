@@ -2,11 +2,7 @@
 
 A tiny desk clock for a 128×32 OLED that shows the time, date and room temperature. Touch the sensor and it plays a Marvel-style animation. The last animation is a pair of soft rounded-square **eyes** that look around, blink and go through eight emotions for about 45 seconds.
 
-> Fan project, made for learning and fun. Not affiliated with, endorsed by or sponsored by Marvel or Disney. See the [disclaimer](#disclaimer).
 
-![Simulated frames of the eyes animation showing each emotion](docs/eyes-emotions-preview.png)
-
-*Simulated frames of the eyes animation, rendered on a PC. Replace this with a photo or GIF of your own build.*
 
 ## Features
 
