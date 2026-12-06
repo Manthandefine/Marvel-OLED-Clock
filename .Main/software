@@ -1,0 +1,549 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <RTClib.h>
+#include <DHT11.h>
+
+// ── OLED ─────────────────────────────────────────────────────
+#define SCREEN_WIDTH  128
+#define SCREEN_HEIGHT 32
+#define OLED_RESET    -1
+#define OLED_ADDRESS  0x3C
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// ── RTC ──────────────────────────────────────────────────────
+RTC_DS3231 rtc;
+
+// ── DHT11 ────────────────────────────────────────────────────
+DHT11 dht11(9);
+
+// ── Touch Sensor ─────────────────────────────────────────────
+#define TOUCH_PIN 12
+
+// ── State ────────────────────────────────────────────────────
+unsigned long lastDHTread = 0;
+const unsigned long DHT_INTERVAL = 2000;
+float temperature = 0.0;
+
+bool    lastTouchState = LOW;
+uint8_t marvelAnim     = 0;
+const uint8_t TOTAL_ANIMS = 7;          // 6 Marvel + eyes
+
+const char* dayNames[] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+char months[12][4] = {           // setup for months
+  "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec",
+};
+
+// ════════════════════════════════════════════════════════════════
+//  MARVEL ANIMATIONS
+// ════════════════════════════════════════════════════════════════
+
+// ── 1. Arc Reactor pulse ─────────────────────────────────────
+void animArcReactor() {
+  for (int r = 2; r <= 13; r += 1) {
+    display.clearDisplay();
+    display.drawCircle(64, 14, r,     SSD1306_WHITE);
+    display.drawCircle(64, 14, r - 1, SSD1306_WHITE);
+    if (r > 5) display.fillCircle(64, 14, r - 5, SSD1306_WHITE);
+    for (int a = 0; a < 360; a += 45) {
+      float rad = radians(a);
+      display.drawLine(
+        64 + (r+1)*cos(rad), 14 + (r+1)*sin(rad),
+        64 + (r+4)*cos(rad), 14 + (r+4)*sin(rad),
+        SSD1306_WHITE
+      );
+    }
+    display.setTextSize(1);
+    display.setCursor(1, 25);
+    display.print(F("ARC REACTOR ONLINE"));
+    display.display();
+    delay(60);
+  }
+  for (int r = 13; r >= 2; r -= 1) {
+    display.clearDisplay();
+    display.drawCircle(64, 14, r,     SSD1306_WHITE);
+    display.drawCircle(64, 14, r - 1, SSD1306_WHITE);
+    if (r > 5) display.fillCircle(64, 14, r - 5, SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(1, 25);
+    display.print(F("ARC REACTOR ONLINE"));
+    display.display();
+    delay(60);
+  }
+  delay(300);
+}
+
+// ── 2. Iron Man HUD scan ─────────────────────────────────────
+void animIronManHUD() {
+  for (int y = 0; y < SCREEN_HEIGHT; y += 2) {
+    display.clearDisplay();
+    // Corner brackets
+    display.drawLine(0,  0,  10, 0,  SSD1306_WHITE);
+    display.drawLine(0,  0,  0,  7,  SSD1306_WHITE);
+    display.drawLine(117,0,  127,0,  SSD1306_WHITE);
+    display.drawLine(127,0,  127,7,  SSD1306_WHITE);
+    display.drawLine(0,  31, 10, 31, SSD1306_WHITE);
+    display.drawLine(0,  24, 0,  31, SSD1306_WHITE);
+    display.drawLine(117,31, 127,31, SSD1306_WHITE);
+    display.drawLine(127,24, 127,31, SSD1306_WHITE);
+    // Scan line
+    display.drawFastHLine(0, y, SCREEN_WIDTH, SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(16, 3);
+    display.print(F("STARK INDUSTRIES"));
+    display.setCursor(28, 13);
+    display.print(F("SUIT  ONLINE"));
+    display.setCursor(18, 23);
+    display.print(F("J.A.R.V.I.S READY"));
+    display.display();
+    delay(40);
+  }
+  delay(500);
+}
+
+// ── 3. Avengers Assemble ─────────────────────────────────────
+void animAvengers() {
+  // Wipe text in letter by letter
+  const char* line1 = "  AVENGERS";
+  const char* line2 = "  ASSEMBLE!";
+  display.clearDisplay();
+  display.setTextSize(2);
+  for (int i = 0; i <= (int)strlen(line1); i++) {
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.setTextSize(2);
+    for (int c = 0; c < i; c++) display.print(line1[c]);
+    display.display();
+    delay(80);
+  }
+  for (int i = 0; i <= (int)strlen(line2); i++) {
+    display.clearDisplay();
+    display.setCursor(0, 0);
+    display.setTextSize(2);
+    display.print(line1);
+    display.setCursor(0, 16);
+    for (int c = 0; c < i; c++) display.print(line2[c]);
+    display.display();
+    delay(80);
+  }
+  delay(600);
+}
+
+// ── 4. Spider-Man web ────────────────────────────────────────
+void animSpiderman() {
+  for (int step = 1; step <= 9; step++) {
+    display.clearDisplay();
+    // Web lines from top-left
+    for (int a = 0; a < step; a++) {
+      display.drawLine(0, 0, min(a*15,127), min((step-a)*4,31), SSD1306_WHITE);
+    }
+    // Web lines from top-right
+    for (int a = 0; a < step; a++) {
+      display.drawLine(127, 0, max(127-a*15,0), min((step-a)*4,31), SSD1306_WHITE);
+    }
+    display.setTextSize(1);
+    display.setCursor(20, 11);
+    display.print(F("YOUR FRIENDLY"));
+    display.setCursor(12, 21);
+    display.print(F("NEIGHBORHOOD SPIDEY"));
+    display.display();
+    delay(80);
+  }
+  delay(600);
+}
+
+// ── 5. Thor Lightning ────────────────────────────────────────
+void animThor() {
+  for (int flash = 0; flash < 6; flash++) {
+    display.clearDisplay();
+    if (flash % 2 == 0) {
+      // Zigzag bolt (3 strokes wide for glow)
+      for (int dx = -1; dx <= 1; dx++) {
+        display.drawLine(66+dx, 0,  56+dx, 15, SSD1306_WHITE);
+        display.drawLine(56+dx, 15, 72+dx, 15, SSD1306_WHITE);
+        display.drawLine(72+dx, 15, 60+dx, 31, SSD1306_WHITE);
+      }
+      display.setTextSize(1);
+      display.setCursor(2, 2);
+      display.print(F("WORTHY"));
+      display.setCursor(84, 2);
+      display.print(F("MJOLNIR"));
+      display.setCursor(2, 22);
+      display.print(F("ASGARD"));
+      display.setCursor(76, 22);
+      display.print(F("THUNDER!"));
+    }
+    display.display();
+    delay(100);
+  }
+  delay(300);
+}
+
+// ── 6. Captain America Shield ────────────────────────────────
+void animCapAmerica() {
+  for (int r = 1; r <= 14; r++) {
+    display.clearDisplay();
+    display.drawCircle(64, 16, r, SSD1306_WHITE);
+    if (r >= 4)  display.drawCircle(64, 16, r-3, SSD1306_WHITE);
+    if (r >= 8)  display.drawCircle(64, 16, r-6, SSD1306_WHITE);
+    if (r >= 11) display.fillCircle(64, 16, r-10, SSD1306_WHITE);
+    // 5-point star when shield is full
+    if (r >= 13) {
+      for (int p = 0; p < 5; p++) {
+        float a1 = radians(p * 72 - 90);
+        float a2 = radians(p * 72 + 144 - 90);
+        display.drawLine(
+          64 + 4*cos(a1), 16 + 4*sin(a1),
+          64 + 4*cos(a2), 16 + 4*sin(a2),
+          SSD1306_WHITE
+        );
+      }
+    }
+    display.setTextSize(1);
+    display.setCursor(4, 2);
+    display.print(F("I CAN DO THIS"));
+    display.setCursor(8, 24);
+    display.print(F("ALL DAY  -ROGERS"));
+    display.display();
+    delay(55);
+  }
+  delay(700);
+}
+
+// ── 7. Soft-square eyes with emotions (~45 s) ────────────────
+// Rounded-square eyes that wake up, look around, blink and go through
+// a playlist of emotions. Edit EYES_PLAYLIST to change the order or how
+// long each emotion lasts. Touch the sensor again to exit early.
+enum { E_NEUTRAL, E_HAPPY, E_SURPRISED, E_ANGRY, E_SAD, E_LOVE, E_WINK, E_SLEEPY };
+
+struct EmoStep { uint8_t emo; uint16_t ms; };
+
+const EmoStep EYES_PLAYLIST[] = {
+  { E_NEUTRAL,   7000 },   // look around + blink
+  { E_HAPPY,     5000 },   // ^ ^ smiling eyes, bouncing
+  { E_SURPRISED, 3500 },   // big wide eyes
+  { E_NEUTRAL,   3000 },
+  { E_ANGRY,     5000 },   // slanted brows, little shake
+  { E_SAD,       5500 },   // droopy brows, looking down
+  { E_LOVE,      5500 },   // beating hearts
+  { E_WINK,      3500 },   // smile + one eye winks
+  { E_SLEEPY,    7000 }    // heavy lids, zzz, then eyes close
+};                         // total = 45 s
+const uint8_t EYES_STEPS = sizeof(EYES_PLAYLIST) / sizeof(EYES_PLAYLIST[0]);
+
+const int EYE_W   = 30;     // eye width
+const int EYE_H   = 24;     // eye height when fully open
+const int EYE_R   = 8;      // corner roundness (bigger = softer)
+const int EYE_CX1 = 40;     // left eye centre x
+const int EYE_CX2 = 88;     // right eye centre x
+const int EYE_CY  = 16;     // eye centre y
+const int LOOK_X  = 14;     // max look left/right (px)
+const int LOOK_Y  = 4;      // max look up/down (px)
+
+// One eye. side: 0 = left eye, 1 = right eye.
+// The lids are drawn in black on top of the white rounded square.
+void drawEmoEye(uint8_t side, int cx, int cy, int w, int h, int r,
+                int angry, int sad, int topLid, int happy) {
+  if (h < 2) return;
+  if (r > h / 2) r = h / 2;                       // keep corners valid while blinking
+  int x = cx - w / 2;
+  int y = cy - h / 2;
+  display.fillRoundRect(x, y, w, h, r, SSD1306_WHITE);
+
+  if (topLid > 0) {                               // sleepy: flat lid from the top
+    display.fillRect(x - 1, y - 1, w + 2, topLid + 1, SSD1306_BLACK);
+  }
+  if (angry > 0) {                                // inner top corner covered
+    if (side == 0) display.fillTriangle(x - 1, y - 1, x + w + 1, y - 1, x + w + 1, y + angry, SSD1306_BLACK);
+    else           display.fillTriangle(x - 1, y - 1, x + w + 1, y - 1, x - 1,     y + angry, SSD1306_BLACK);
+  }
+  if (sad > 0) {                                  // outer top corner covered
+    if (side == 0) display.fillTriangle(x - 1, y - 1, x + w + 1, y - 1, x - 1,     y + sad, SSD1306_BLACK);
+    else           display.fillTriangle(x - 1, y - 1, x + w + 1, y - 1, x + w + 1, y + sad, SSD1306_BLACK);
+  }
+  if (happy > 0) {                                // cheek pushes up from below
+    int rr = (h < w + 4) ? h / 2 : (w + 4) / 2;
+    display.fillRoundRect(x - 2, y + h - happy, w + 4, h, rr, SSD1306_BLACK);
+  }
+}
+
+void drawHeart(int cx, int cy, int s) {           // s = half-width of the heart
+  if (s < 3) return;
+  int r  = (s * 6) / 11;                          // lobe radius
+  int lx = (s * 5) / 11;                          // lobe offset from centre
+  int ly = (s * 3) / 11;                          // lobe height above centre
+  display.fillCircle(cx - lx, cy - ly, r, SSD1306_WHITE);
+  display.fillCircle(cx + lx, cy - ly, r, SSD1306_WHITE);
+  display.fillTriangle(cx - s + 1, cy - ly + 1, cx + s - 1, cy - ly + 1, cx, cy + s, SSD1306_WHITE);
+}
+
+void animEyes() {
+  randomSeed(micros());
+
+  unsigned long total = 0;
+  for (uint8_t i = 0; i < EYES_STEPS; i++) total += EYES_PLAYLIST[i].ms;
+
+  unsigned long start     = millis();
+  unsigned long segStart  = start;
+  unsigned long nextLook  = 0;
+  unsigned long nextBlink = start + random(1500, 3500);
+  unsigned long blinkTime = 0;
+  bool    blinking = false;
+  uint8_t step     = 0;
+
+  // Shape values glide toward each emotion's target, so emotions morph smoothly
+  float eW = EYE_W, eH = EYE_H, eR = EYE_R;
+  float lidAngry = 0, lidSad = 0, lidTop = 0, lidHappy = 0;
+  float heart = 0, wink = 0;
+  float ex = 0, ey = 0;        // current gaze offset
+  int   tx = 0, ty = 0;        // target gaze offset
+  bool  prevTouch = digitalRead(TOUCH_PIN);   // ignore the touch that started us
+
+  while (millis() - start < total) {
+    unsigned long t  = millis();
+    unsigned long el = t - start;
+    if (el >= total) break;
+
+    // ── Move on to the next emotion in the playlist ──────────
+    if (step < EYES_STEPS - 1 && t - segStart >= EYES_PLAYLIST[step].ms) {
+      segStart += EYES_PLAYLIST[step].ms;
+      step++;
+      nextLook = 0;
+    }
+    uint8_t emo = EYES_PLAYLIST[step].emo;
+    unsigned long segTime = t - segStart;
+
+    // ── Where to look (depends on the emotion) ───────────────
+    if (t >= nextLook) {
+      switch (emo) {
+        case E_NEUTRAL:
+          tx = random(-LOOK_X, LOOK_X + 1);
+          ty = random(-LOOK_Y, LOOK_Y + 1);
+          if (random(0, 4) == 0) { tx = 0; ty = 0; }   // sometimes look straight ahead
+          nextLook = t + random(600, 1800);
+          break;
+        case E_HAPPY:  tx = random(-4, 5); ty = -1;      nextLook = t + random(500, 1200);  break;
+        case E_ANGRY:  tx = random(-3, 4); ty = 1;       nextLook = t + random(500, 1200);  break;
+        case E_SAD:    tx = random(-6, 7); ty = LOOK_Y;  nextLook = t + random(1200, 2500); break;
+        case E_SLEEPY: tx = 0;             ty = 3;       nextLook = t + 1000;               break;
+        default:       tx = 0;             ty = 0;       nextLook = t + 1000;               break;
+      }
+    }
+
+    // ── Target shape for this emotion ────────────────────────
+    float tW = EYE_W, tH = EYE_H, tR = EYE_R;
+    float tAngry = 0, tSad = 0, tTop = 0, tHappy = 0, tHeart = 0, tWink = 0;
+    switch (emo) {
+      case E_HAPPY:     tHappy = 12; break;
+      case E_SURPRISED: tW = 34; tH = 30; tR = 12; break;
+      case E_ANGRY:     tH = 22; tAngry = 11; break;
+      case E_SAD:       tH = 22; tSad = 11; break;
+      case E_LOVE:      tHeart = 1; break;
+      case E_WINK:      tHappy = 6; if (segTime > 500 && segTime < 1900) tWink = 1; break;
+      case E_SLEEPY:    tTop = 11 + 3 * sin(el * 0.0045); break;   // drowsy flutter
+    }
+
+    // ── Ease toward the targets ──────────────────────────────
+    const float k = 0.25;
+    eW       += (tW      - eW)       * k;
+    eH       += (tH      - eH)       * k;
+    eR       += (tR      - eR)       * k;
+    lidAngry += (tAngry  - lidAngry) * k;
+    lidSad   += (tSad    - lidSad)   * k;
+    lidTop   += (tTop    - lidTop)   * k;
+    lidHappy += (tHappy  - lidHappy) * k;
+    wink     += (tWink   - wink)     * 0.4;
+    if (heart < tHeart)      { heart += 0.07; if (heart > tHeart) heart = tHeart; }
+    else if (heart > tHeart) { heart -= 0.07; if (heart < tHeart) heart = tHeart; }
+    ex += (tx - ex) * 0.30;
+    ey += (ty - ey) * 0.30;
+
+    // ── Wake up at the start, close at the end ───────────────
+    float openAmt = 1.0;
+    if (el < 400)               openAmt = 0.08 + 0.92 * el / 400.0;
+    else if (total - el < 400)  openAmt = 0.08 + 0.92 * (total - el) / 400.0;
+    int h = (int)roundf(eH * openAmt);
+
+    // ── Random blink (240 ms: close, then open) ──────────────
+    if (!blinking && t >= nextBlink && emo != E_SURPRISED) { blinking = true; blinkTime = t; }
+    if (blinking) {
+      unsigned long bt = t - blinkTime;
+      if (bt >= 240) {
+        blinking  = false;
+        nextBlink = t + random(1800, 4500);
+      } else {
+        int d = (bt < 120) ? bt : 240 - bt;           // 0 → 120 → 0
+        if (h > 4) h -= (h - 4) * d / 120;
+      }
+    }
+    if (h < 2) h = 2;
+
+    // ── Little extra motion for some emotions ────────────────
+    int ox = (int)roundf(ex);
+    int oy = (int)roundf(ey);
+    if (emo == E_HAPPY) oy += (int)roundf(2 * sin(el * 0.02));    // happy bounce
+    if (emo == E_ANGRY) ox += (int)roundf(sin(el * 0.06));        // angry shake
+
+    // ── Draw ─────────────────────────────────────────────────
+    display.clearDisplay();
+
+    if (heart < 0.5) {
+      int w  = (int)roundf(eW);
+      int r  = (int)roundf(eR);
+      int hh = h;
+      if (heart > 0) hh = (int)(h * (1.0 - 2.0 * heart));      // squash away as hearts appear
+      int hl = hh;                                              // left eye height (wink)
+      if (hl > 3) hl -= (int)roundf((hl - 3) * wink);
+      int la = (int)roundf(lidAngry);
+      int ls = (int)roundf(lidSad);
+      int lt = (int)roundf(lidTop);
+      int lh = (int)roundf(lidHappy);
+      drawEmoEye(0, EYE_CX1 + ox, EYE_CY + oy, w, hl, r, la, ls, lt, lh);
+      drawEmoEye(1, EYE_CX2 + ox, EYE_CY + oy, w, hh, r, la, ls, lt, lh);
+    } else {
+      float hs = (heart - 0.5) * 2.0;                           // heart grows in
+      int s = (int)(12 * hs * (1.0 + 0.12 * sin(el * 0.015)));   // heartbeat pulse
+      drawHeart(EYE_CX1, EYE_CY - 1 + oy, s);
+      drawHeart(EYE_CX2, EYE_CY - 1 + oy, s);
+    }
+
+    // Sleepy: floating z Z
+    if (emo == E_SLEEPY && heart < 0.01) {
+      uint8_t ph = (t / 600) % 4;
+      display.setTextSize(1);
+      if (ph >= 1) { display.setCursor(112, 14); display.print('z'); }
+      if (ph >= 2) { display.setCursor(118, 5);  display.print('Z'); }
+    }
+
+    display.display();
+
+    // Touch again = leave early
+    bool nowTouch = digitalRead(TOUCH_PIN);
+    if (nowTouch && !prevTouch) break;
+    prevTouch = nowTouch;
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+//  HELPERS
+// ════════════════════════════════════════════════════════════════
+void drawPadded(int val, int x, int y, uint8_t sz = 2) {
+  display.setTextSize(sz);
+  display.setCursor(x, y);
+  if (val < 10) display.print('0');
+  display.print(val);
+}
+
+void runMarvelAnimation() {
+  switch (marvelAnim) {
+    case 0: animArcReactor(); break;
+    case 1: animIronManHUD(); break;
+    case 2: animAvengers();   break;
+    case 3: animSpiderman();  break;
+    case 4: animThor();       break;
+    case 5: animCapAmerica(); break;
+    case 6: animEyes();       break;
+  }
+  marvelAnim = (marvelAnim + 1) % TOTAL_ANIMS;
+}
+
+// ════════════════════════════════════════════════════════════════
+//  SETUP
+// ════════════════════════════════════════════════════════════════
+void setup() {
+  Serial.begin(9600);
+  pinMode(TOUCH_PIN, INPUT);
+
+  if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS)) {
+    Serial.println(F("OLED init failed"));
+    for (;;);
+  }
+  Wire.setClock(400000);          // faster I2C = smoother animations
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+
+  // Splash screen
+  display.setTextSize(1);
+  display.setCursor(10, 4);
+  display.print(F("** MARVEL CLOCK **"));
+  display.setCursor(16, 16);
+  display.print(F("Touch for powers!"));
+  display.display();
+  delay(1800);
+
+  if (!rtc.begin()) {
+    display.clearDisplay();
+    display.setCursor(10, 12);
+    display.print(F("RTC ERROR!"));
+    display.display();
+    for (;;);
+  }
+
+  // rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+}
+
+// ════════════════════════════════════════════════════════════════
+//  LOOP
+// ════════════════════════════════════════════════════════════════
+void loop() {
+
+  // ── Touch detection (rising edge, debounced) ─────────────────
+  bool currentTouch = digitalRead(TOUCH_PIN);
+  if (currentTouch == HIGH && lastTouchState == LOW) {
+    delay(30);
+    if (digitalRead(TOUCH_PIN) == HIGH) {
+      runMarvelAnimation();
+    }
+  }
+  lastTouchState = currentTouch;
+
+  // ── DHT11 (read every DHT_INTERVAL, keep last good value) ────
+  if (millis() - lastDHTread >= DHT_INTERVAL) {
+    lastDHTread = millis();
+    int t = 0, hum = 0;
+    if (dht11.readTemperatureHumidity(t, hum) == 0) {
+      temperature = t;
+    }
+  }
+
+  // ── RTC ──────────────────────────────────────────────────────
+  DateTime now = rtc.now();
+  int hour24 = now.hour();
+  int hour12 = hour24 % 12;
+  if (hour12 == 0) hour12 = 12;
+  bool isPM = (hour24 >= 12);
+
+  // ── Clock face ───────────────────────────────────────────────
+  display.clearDisplay();
+
+  drawPadded(hour12,       0,  0, 2);
+  display.setTextSize(2); display.setCursor(24, 0); display.print(':');
+  drawPadded(now.minute(), 36, 0, 2);
+  display.setTextSize(2); display.setCursor(60, 0); display.print(':');
+  drawPadded(now.second(), 72, 0, 2);
+
+  display.setTextSize(1);
+  display.setCursor(98, 0);
+  display.print(isPM ? "PM" : "AM");
+
+  display.setCursor(98, 9);
+  display.print(dayNames[now.dayOfTheWeek()]);
+
+  display.drawFastHLine(0, 17, 128, SSD1306_WHITE);
+
+  display.setTextSize(1);
+  display.setCursor(0, 20);
+  display.print(now.day());
+  display.print(".");
+  display.print(months[now.month() - 1]);
+
+  display.setCursor(40, 20);
+  display.print("Tem"); display.print(':');
+  char buf[6];
+  dtostrf(temperature, 4, 1, buf);
+  display.print(buf);
+  display.print((char)247);
+  display.print('C');
+
+  display.display();
+}
